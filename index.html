@@ -14,9 +14,16 @@
       <h1>Alien Artifact</h1>
       <span class="genre">Space · Hard</span>
     </div>
+    <div class="hud-tools">
+      <button id="btn-pause" class="hud-btn" type="button" aria-pressed="false">Pause</button>
+      <button id="btn-mute" class="hud-btn" type="button" aria-pressed="true">Sound on</button>
+    </div>
     <div class="stats">
+      <div class="stat"><span class="label">Artifact</span><span id="artifact" class="value">1 / 5</span></div>
       <div class="stat"><span class="label">Moves left</span><span id="moves" class="value">14</span></div>
       <div class="stat"><span class="label">Resonance</span><span id="resonance" class="value">0%</span></div>
+      <div class="stat"><span class="label">Score</span><span id="score" class="value">0</span></div>
+      <div class="stat best"><span class="label">Best</span><span id="best" class="value">0</span></div>
     </div>
   </header>
 
@@ -28,7 +35,8 @@
         <p id="overlay-body">
           Four controls, three unseen fields, no labels.<br />
           Cycle a control and read the feedback: each field bar shows how close you are,
-          and an arrow shows whether that move helped.
+          and an arrow shows whether that move helped.<br />
+          Five artifacts per run, each with a tighter tolerance and fewer operations.
         </p>
         <button id="overlay-btn" type="button">Begin analysis</button>
       </div>
@@ -39,13 +47,13 @@
     <div class="panel-block">
       <h2 class="block-title">Field readings</h2>
       <div id="bars" class="bars"></div>
-      <p class="hint">A field locks green when it is within tolerance. You have 14 moves.</p>
+      <p class="hint">A field locks green inside the current tolerance. Spare moves score points.</p>
     </div>
 
     <div class="panel-block">
       <h2 class="block-title">Unlabeled controls</h2>
       <div id="controls" class="controls"></div>
-      <p class="hint">Keys <kbd>1</kbd>–<kbd>4</kbd> work too. One control may do nothing at all.</p>
+      <p class="hint">Keys <kbd>1</kbd>–<kbd>4</kbd> work too. One control may do nothing at all. <kbd>P</kbd> pause · <kbd>M</kbd> mute · <kbd>R</kbd> restart</p>
     </div>
   </section>
 </div>
