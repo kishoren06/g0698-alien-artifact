@@ -9,6 +9,9 @@ const ctx = canvas.getContext('2d');
 const el = {
   moves: document.getElementById('moves'),
   resonance: document.getElementById('resonance'),
+  artifact: document.getElementById('artifact'),
+  score: document.getElementById('score'),
+  best: document.getElementById('best'),
   bars: document.getElementById('bars'),
   controls: document.getElementById('controls'),
   overlay: document.getElementById('overlay'),
@@ -18,8 +21,16 @@ const el = {
 };
 
 const DIMS = ['FLUX', 'GRAV', 'ECHO'];
-const TOLERANCE = 5;
 const MAX_MOVES = 14;
+
+// A run is five artifacts; each one locks tighter and grants fewer operations.
+const ARTIFACTS = [
+  { tolerance: 5, moves: 14, name: 'Artifact I' },
+  { tolerance: 4, moves: 13, name: 'Artifact II' },
+  { tolerance: 3, moves: 12, name: 'Artifact III' },
+  { tolerance: 2, moves: 11, name: 'Artifact IV' },
+  { tolerance: 1, moves: 10, name: 'Artifact V' },
+];
 
 const CONTROLS = [
   { id: 'A', glyph: '◐', vec: [16, -6, 4] },
@@ -40,10 +51,74 @@ const state = {
   prevDist: [0, 0, 0],
   arrows: ['', '', ''],
   moves: MAX_MOVES,
+  tolerance: 5,
+  artifact: 0,
+  score: 0,
   time: 0,
   pulse: 0,
   stars: [],
 };
+
+/* ------------------------------------------------ persisted progression */
+
+const STORE_KEY = 'gamehub:g0698:v2';
+const prefs = (() => {
+  try {
+    return Object.assign({ best: 0, muted: false, plays: 0 }, JSON.parse(localStorage.getItem(STORE_KEY)) || {});
+  } catch (e) {
+    return { best: 0, muted: false, plays: 0 };
+  }
+})();
+
+function savePrefs() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(prefs)); } catch (e) { /* storage blocked */ }
+}
+
+function commitScore(score) {
+  prefs.plays += 1;
+  const record = score > prefs.best;
+  if (record) prefs.best = score;
+  savePrefs();
+  return record;
+}
+
+function ratingHtml(score) {
+  const stars = score >= 3000 ? 3 : score >= 1800 ? 2 : 1;
+  const label = stars === 3 ? 'Artifact reader' : stars === 2 ? 'Field analyst' : 'First contact';
+  return '<span class="rating">' + '★'.repeat(stars) + '☆'.repeat(3 - stars) + ' · ' + label + '</span><br />';
+}
+
+let audio = null;
+function tone(freq, dur, type, gain) {
+  if (prefs.muted) return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+    const t = audio.currentTime;
+    const osc = audio.createOscillator();
+    const amp = audio.createGain();
+    osc.type = type || 'triangle';
+    osc.frequency.setValueAtTime(freq, t);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(50, freq * 0.7), t + dur);
+    amp.gain.setValueAtTime(0.0001, t);
+    amp.gain.exponentialRampToValueAtTime(gain || 0.06, t + 0.012);
+    amp.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(amp).connect(audio.destination);
+    osc.start(t);
+    osc.stop(t + dur + 0.03);
+  } catch (e) { /* audio unavailable */ }
+}
+
+const sfx = {
+  tick: () => tone(480, 0.07, 'square', 0.04),
+  better: () => tone(760, 0.1, 'sine', 0.05),
+  lock: () => { tone(700, 0.14, 'sine', 0.06); setTimeout(() => tone(1050, 0.18, 'sine', 0.05), 100); },
+  win: () => [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => tone(f, 0.22, 'sine', 0.06), i * 110)),
+  lose: () => [330, 262, 196].forEach((f, i) => setTimeout(() => tone(f, 0.3, 'sawtooth', 0.06), i * 140)),
+};
+
+let paused = false;
+let nextPending = false;
 
 /* ---------------------------------------------------------------- model */
 
@@ -68,7 +143,7 @@ function resonance() {
 }
 
 function lockedFlags() {
-  return dist(state.current, state.target).map((d) => d <= TOLERANCE);
+  return dist(state.current, state.target).map((d) => d <= state.tolerance);
 }
 
 /* ---------------------------------------------------------------- setup */
@@ -138,6 +213,9 @@ function syncUi() {
 
   el.moves.textContent = String(Math.max(0, state.moves));
   el.resonance.textContent = resonance() + '%';
+  if (el.artifact) el.artifact.textContent = Math.min(state.artifact + 1, ARTIFACTS.length) + ' / ' + ARTIFACTS.length;
+  if (el.score) el.score.textContent = String(state.score);
+  if (el.best) el.best.textContent = String(prefs.best);
 }
 
 function showOverlay(title, body, button) {
@@ -152,9 +230,17 @@ function hideOverlay() {
 }
 
 function startGame() {
+  state.artifact = 0;
+  state.score = 0;
+  startArtifact();
+}
+
+function startArtifact() {
+  const cfg = ARTIFACTS[state.artifact];
+  state.tolerance = cfg.tolerance;
   state.mode = 'playing';
   state.states = [0, 0, 0, 0];
-  state.moves = MAX_MOVES;
+  state.moves = cfg.moves;
   state.arrows = ['', '', ''];
   state.pulse = 0;
 
@@ -178,42 +264,72 @@ function startGame() {
 
 function cycle(index) {
   if (state.mode !== 'playing') return;
+  if (paused) return;
   if (state.moves <= 0) return;
 
   state.states[index] = (state.states[index] + 1) % 4;
   state.moves -= 1;
   state.pulse = 1;
+  sfx.tick();
 
   state.current = read(state.states);
   const now = dist(state.current, state.target);
 
+  let improved = false;
   state.arrows = now.map((v, i) => {
-    if (v < state.prevDist[i]) return 'hot';
+    if (v < state.prevDist[i]) { improved = true; return 'hot'; }
     if (v > state.prevDist[i]) return 'cold';
     return '';
   });
   state.prevDist = now;
+  if (improved) sfx.better();
 
   syncUi();
 
-  if (now.every((v) => v <= TOLERANCE)) {
+  if (now.every((v) => v <= state.tolerance)) {
+    const cfg = ARTIFACTS[state.artifact];
+    const points = 150 + state.moves * 40 + resonance() * 2;
+    state.score += points;
     state.mode = 'won';
-    showOverlay(
-      'Artifact synchronised',
-      'All three fields locked with <b>' + (MAX_MOVES - state.moves) +
-        '</b> control operations.<br />The artifact opens.',
-      'Run it again'
-    );
+    sfx.lock();
+
+    if (state.artifact < ARTIFACTS.length - 1) {
+      nextPending = true;
+      showOverlay(
+        cfg.name + ' synchronised',
+        'All three fields locked with <b>' + state.moves + '</b> operations to spare · <b>+' +
+          points + '</b> pts.<br />Run score <b>' + state.score + '</b>.<br />' +
+          'The next artifact locks tighter: tolerance <b>±' + ARTIFACTS[state.artifact + 1].tolerance +
+          '</b> in <b>' + ARTIFACTS[state.artifact + 1].moves + '</b> moves.',
+        'Open ' + ARTIFACTS[state.artifact + 1].name
+      );
+    } else {
+      const record = commitScore(state.score);
+      nextPending = false;
+      sfx.win();
+      showOverlay(
+        'Artifact network synchronised',
+        ratingHtml(state.score) + 'All five artifacts locked with <b>' + state.score +
+          '</b> points.<br />' +
+          (record ? 'New personal best!' : 'Personal best <b>' + prefs.best + '</b>.') +
+          '<br />The chamber opens to the noise of something arriving.',
+        'Run it again'
+      );
+    }
     return;
   }
 
   if (state.moves <= 0) {
     state.mode = 'lost';
+    const record = commitScore(state.score);
+    sfx.lose();
     const solution = state.secret.map((v, i) => CONTROLS[i].id + '=' + v).join(' · ');
     showOverlay(
       'Fields destabilised',
-      'You ran out of moves at <b>' + resonance() + '%</b> resonance.<br />' +
-        'The true configuration was <b>' + solution + '</b>.',
+      'You ran out of moves at <b>' + resonance() + '%</b> resonance on ' +
+        ARTIFACTS[state.artifact].name + '.<br />Run score <b>' + state.score + '</b>.<br />' +
+        (record ? 'New personal best!' : 'Personal best <b>' + prefs.best + '</b>.') +
+        '<br />The true configuration was <b>' + solution + '</b>.',
       'Try again'
     );
   }
@@ -324,8 +440,9 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  state.time += dt;
+  if (!paused) state.time += dt;
   draw();
+  if (paused) drawPausedFrame();
   requestAnimationFrame(frame);
 }
 
@@ -344,9 +461,16 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-el.oBtn.addEventListener('click', startGame);
+el.oBtn.addEventListener('click', () => {
+  if (nextPending) {
+    nextPending = false;
+    state.artifact += 1;
+    startArtifact();
+    return;
+  }
+  startGame();
+});
 window.addEventListener('resize', resize);
-
 buildUi();
 resize();
 state.target = read(state.secret);
