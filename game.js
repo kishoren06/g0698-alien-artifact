@@ -302,6 +302,15 @@ function cycle(index) {
     state.floats.push({ x: W / 2, y: H * 0.5 - 30, text: '+' + points, life: 0.9, max: 0.9, color: '#a48bff', vy: -60 });
     state.mode = 'won';
     sfx.lock();
+    if (window.__metaComplete) window.__metaComplete(state.artifact, state.moves >= 3 ? 3 : state.moves >= 0 ? 2 : 1);
+
+    if (window.__metaEndless) {
+      const last = ARTIFACTS[state.artifact];
+      ARTIFACTS.push({ name: 'Artifact ' + (ARTIFACTS.length + 1), tolerance: Math.max(2, last.tolerance - 1), moves: Math.max(8, last.moves - 1) });
+      state.artifact += 1;
+      startArtifact();
+      return;
+    }
 
     if (state.artifact < ARTIFACTS.length - 1) {
       nextPending = true;
@@ -665,3 +674,8 @@ window.addEventListener('blur', () => { if (typeof paused !== 'undefined' && !pa
     setTimeout(() => { resetBtn.textContent = 'Reset best score'; }, 1200);
   });
 })();
+
+/* ------------------------------------------------------- Tier 3: levels & endless */
+window.__LEVELS = ARTIFACTS.map(function (a) { return a.name; });
+window.__startLevel = function (i) { window.__metaEndless = false; state.artifact = i; startArtifact(); hideOverlay(); };
+window.__startEndless = function () { window.__metaEndless = true; startGame(); };
